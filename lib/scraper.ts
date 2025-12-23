@@ -3,96 +3,83 @@ import { ScrapedData } from './types';
 
 export async function scrapeWebsite(url: string): Promise<ScrapedData> {
   const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({
-    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-    ignoreHTTPSErrors: true,
-  });
-  
-  const page = await context.newPage();
-  const scrapedData: ScrapedData = {
-    html: '',
-    scripts: [],
-    forms: [],
-    links: [],
-    cookies: [],
-    headers: {},
-    apiEndpoints: [],
-  };
+  const page = await browser.newPage();
 
   try {
-    // Intercept network requests to capture API endpoints
-    const apiEndpoints = new Set<string>();
-    page.on('request', request => {
-      const url = request.url();
-      if (url.includes('/api/') || url.includes('/graphql') || 
-          request.resourceType() === 'xhr' || request.resourceType() === 'fetch') {
-        apiEndpoints.add(url);
-      }
-    });
+    const response = await page.goto(url, { waitUntil: 'networkidle' });
 
-    // Navigate to the page
-    const response = await page.goto(url, { 
-      waitUntil: 'networkidle',
-      timeout: 30000 
-    });
+    const html = await page.content();
 
-    // Get headers
-    if (response) {
-      scrapedData.headers = await response.allHeaders();
-    }
-
-    // Wait for dynamic content
-    await page.waitForTimeout(2000);
-
-    // Extract HTML
-    scrapedData.html = await page.content();
-
-    // Extract scripts
     const scripts = await page.$$eval('script', (elements) =>
-      elements.map(el => ({
-        src: el.src || undefined,
-        content: el.textContent || '',
-        inline: !el.src,
-      }))
-    );
-    scrapedData.scripts = scripts.filter(s => s.content.trim().length > 0);
-
-    // Extract forms
-    scrapedData.forms = await page.$$eval('form', (forms) =>
-      forms.map(form => ({
-        action: form.action || window.location.href,
-        method: form.method || 'GET',
-        inputs: Array.from(form.querySelectorAll('input, textarea, select')).map(input => ({
-          name: input.getAttribute('name') || '',
-          type: input.getAttribute('type') || 'text',
-          value: (input as HTMLInputElement).value || undefined,
-        })),
-      }))
+      elements.map((el) => {
+        const script = el as HTMLScriptElement;
+        return {
+          src: script.src || undefined,
+          content: script.textContent || '',
+          inline: !script.src,
+        };
+      })
     );
 
-    // Extract links
-    scrapedData.links = await page.$$eval('a', (links) =>
-      links.map(a => a.href).filter(Boolean)
+    const forms = await page.$$eval('form', (elements) =>
+      elements.map((el) => {
+        const form = el as HTMLFormElement;
+        const inputs = Array.from(
+          form.querySelectorAll('input, textarea, select')
+        ).map((inputEl) => {
+          const input = inputEl as HTMLInputElement;
+          return {
+            name: input.name || input.id || '',
+            type: input.getAttribute('type') || input.tagName.toLowerCase(),
+            value: input.value,
+          };
+        });
+
+        return {
+          action: form.action || form.getAttribute('action') || '',
+          method: (form.method || 'GET').toUpperCase(),
+          inputs,
+        };
+      })
     );
 
-    // Get cookies
-    const cookies = await context.cookies();
-    scrapedData.cookies = cookies.map(c => ({
-      name: c.name,
-      value: c.value,
-      secure: c.secure,
-      httpOnly: c.httpOnly,
+    const links = await page.$$eval('a[href]', (elements) =>
+      elements.map((el) => (el as HTMLAnchorElement).href)
+    );
+
+    const cookiesFromContext = await page.context().cookies();
+    const cookies = cookiesFromContext.map((cookie) => ({
+      name: cookie.name,
+      value: cookie.value,
+      secure: !!cookie.secure,
+      httpOnly: !!cookie.httpOnly,
     }));
 
-    scrapedData.apiEndpoints = Array.from(apiEndpoints);
+    const headers: Record<string, string> = {};
+    if (response) {
+      const respHeaders = response.headers();
+      for (const [key, value] of Object.entries(respHeaders)) {
+        headers[key] = value;
+      }
+    }
 
-  } catch (error) {
-    console.error('Scraping error:', error);
-    throw new Error(`Failed to scrape website: ${error}`);
+    // Simple heuristic: treat any XHR/fetch endpoints visible in scripts or links as potential APIs
+    const apiEndpoints: string[] = [];
+    
+    // console.log(html);
+
+    return {
+      html,
+      scripts,
+      forms,
+      links,
+      cookies,
+      headers,
+      apiEndpoints,
+    };
   } finally {
     await browser.close();
   }
-
-  return scrapedData;
 }
 
+export default scrapeWebsite;

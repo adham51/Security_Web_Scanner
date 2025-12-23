@@ -1,248 +1,257 @@
-import OpenAI from 'openai';
+import { GoogleGenAI } from "@google/genai";
 import { ScrapedData, Vulnerability } from './types';
-import { SECRET_PATTERNS } from './payloads';
 
-// Lazily initialize client so missing env vars throw a clear error at runtime, not import time.
-let client: OpenAI | null = null;
-function getClient() {
-  if (client) return client;
-  const apiKey = process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY;
+let aiClient: GoogleGenAI | null = null;
+
+function getAIClient() {
+  if (aiClient) return aiClient;
+  
+  const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error('Missing API key: set OPENROUTER_API_KEY (preferred) or OPENAI_API_KEY in .env');
+    throw new Error('GEMINI_API_KEY environment variable is not set');
   }
-  client = new OpenAI({
-    baseURL: 'https://openrouter.ai/api/v1',
-    apiKey,
-  });
-  return client;
+  
+  aiClient = new GoogleGenAI({ apiKey });
+  return aiClient;
 }
 
-export async function analyzeWithAI(
-  scrapedData: ScrapedData,
-  targetUrl: string
-): Promise<Vulnerability[]> {
-  const vulnerabilities: Vulnerability[] = [];
-
-  // 1. Analyze JavaScript for secrets (fast, no AI needed)
-  vulnerabilities.push(...findExposedSecrets(scrapedData));
-
-  // 2. AI analysis of code patterns
-  const aiVulns = await performAIAnalysis(scrapedData, targetUrl);
-  vulnerabilities.push(...aiVulns);
-
-  // 3. Check security headers
-  vulnerabilities.push(...checkSecurityHeaders(scrapedData));
-
-  return vulnerabilities;
-}
-
-function findExposedSecrets(scrapedData: ScrapedData): Vulnerability[] {
-  const vulnerabilities: Vulnerability[] = [];
-  const allCode = scrapedData.scripts.map(s => s.content).join('\n');
-
-  for (const { pattern, type } of SECRET_PATTERNS) {
-    const matches = allCode.matchAll(pattern);
-    
-    for (const match of matches) {
-      const secret = match[1] || match[0];
-      
-      vulnerabilities.push({
-        id: `secret-${Date.now()}-${Math.random()}`,
-        type: 'EXPOSED_SECRET',
-        severity: 'Critical',
-        title: `Exposed ${type} in JavaScript`,
-        description: `A ${type} was found hardcoded in client-side JavaScript code. This allows anyone to view and potentially abuse these credentials.`,
-        location: {
-          url: scrapedData.scripts.find(s => s.content.includes(secret))?.src || 'inline script',
-          code: match[0],
-        },
-        evidence: {
-          foundIn: 'JavaScript code',
-          payload: `Found: ${secret.substring(0, 20)}...`,
-        },
-        impact: 'An attacker can extract and use these credentials to access protected resources, potentially leading to data breaches, unauthorized access, or service abuse.',
-        exploitation: '1. View page source or inspect Network tab\n2. Search for the exposed credential\n3. Use the credential to access protected resources',
-        remediation: {
-          summary: 'Never store secrets in client-side code',
-          steps: [
-            'Move all API keys and secrets to server-side environment variables',
-            'Use backend API routes to make authenticated requests',
-            'Implement proper authentication and authorization',
-            'Rotate the exposed credentials immediately',
-            'Use secret management services (AWS Secrets Manager, HashiCorp Vault)',
-          ],
-          codeExample: `// Bad ❌
-const API_KEY = 'sk-1234567890';
-
-// Good ✅
-// Server-side only
-const API_KEY = process.env.API_KEY;
-
-// Client makes requests to your API
-fetch('/api/protected-endpoint')`,
-        },
-        references: [
-          'https://owasp.org/www-community/vulnerabilities/Use_of_hard-coded_password',
-          'https://cwe.mitre.org/data/definitions/798.html',
-        ],
-        cwe: 'CWE-798',
-      });
-    }
-  }
-
-  return vulnerabilities;
-}
-
-async function performAIAnalysis(
-  scrapedData: ScrapedData,
-  targetUrl: string
-): Promise<Vulnerability[]> {
-  const codeToAnalyze = {
-    html: scrapedData.html.substring(0, 10000), // Limit size
-    scripts: scrapedData.scripts.slice(0, 5).map(s => s.content.substring(0, 5000)),
-    forms: scrapedData.forms,
-  };
-
-  const prompt = `You are a web security expert analyzing code for vulnerabilities.
-
-Target URL: ${targetUrl}
-
-HTML Sample:
-${codeToAnalyze.html}
-
-JavaScript Code:
-${codeToAnalyze.scripts.join('\n---\n')}
-
-Forms Found:
-${JSON.stringify(codeToAnalyze.forms, null, 2)}
-
-Analyze this code for:
-1. Cross-Site Scripting (XSS) vulnerabilities - Look for unsanitized user input, innerHTML usage, eval(), etc.
-2. SQL Injection risks - Identify forms that might interact with databases
-3. Insecure configurations - CORS issues, exposed debug info, etc.
-4. Other OWASP Top 10 vulnerabilities
-
-For each vulnerability found, provide a JSON object with:
-- type: vulnerability type
-- severity: Critical/High/Medium/Low
-- title: short title
-- description: detailed explanation
-- location: where in the code
-- impact: what an attacker can do
-- exploitation: how to exploit it
-- remediation: how to fix it (be specific with code examples)
-
-Return ONLY a JSON array of vulnerabilities. If no vulnerabilities found, return an empty array [].`;
-
+async function callGeminiAPI(prompt: string): Promise<string> {
   try {
-    const completion = await getClient().chat.completions.create({
-      model: 'anthropic/claude-3.5-sonnet',
-      messages: [{ role: 'user', content: prompt }],
-      temperature: 0.3,
-      max_tokens: 4000,
+    const client = getAIClient();
+
+    const response = await client.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: prompt,
     });
 
-    const content = completion.choices[0]?.message?.content || '[]';
-    
-    // Parse AI response
-    const jsonMatch = content.match(/\[[\s\S]*\]/);
-    if (!jsonMatch) return [];
+    if (!response.text) {
+      throw new Error('No response content from Gemini API');
+    }
 
-    const aiFindings = JSON.parse(jsonMatch[0]);
-    
-    return aiFindings.map((finding: any) => ({
-      id: `ai-${Date.now()}-${Math.random()}`,
-      type: finding.type || 'OTHER',
-      severity: finding.severity || 'Medium',
-      title: finding.title,
-      description: finding.description,
-      location: {
-        url: targetUrl,
-        ...finding.location,
-      },
-      evidence: finding.evidence || {},
-      impact: finding.impact,
-      exploitation: finding.exploitation,
-      remediation: {
-        summary: finding.remediation?.summary || finding.remediation,
-        steps: Array.isArray(finding.remediation?.steps) 
-          ? finding.remediation.steps 
-          : [finding.remediation],
-        codeExample: finding.remediation?.codeExample,
-      },
-      references: finding.references || [],
-    }));
-
-  } catch (error) {
-    console.error('AI analysis error:', error);
-    return [];
+    return response.text;
+  } catch (error: any) {
+    console.error('Gemini API error details:', {
+      message: error.message,
+      status: error.status,
+      statusText: error.statusText,
+    });
+    throw error;
   }
 }
 
-function checkSecurityHeaders(scrapedData: ScrapedData): Vulnerability[] {
-  const vulnerabilities: Vulnerability[] = [];
-  const headers = scrapedData.headers;
+// Extract JSON array from response text
+function extractJSONArray(text: string): string {
+  console.log('[AI] Raw response length:', text.length);
+  console.log('[AI] First 300 chars:', text.substring(0, 300));
   
-  const headerChecks = [
-    {
-      name: 'Content-Security-Policy',
-      severity: 'High' as const,
-      impact: 'Without CSP, the application is vulnerable to XSS attacks, data injection, and other code injection vulnerabilities.',
-    },
-    {
-      name: 'X-Frame-Options',
-      severity: 'Medium' as const,
-      impact: 'The site can be embedded in iframes, making it vulnerable to clickjacking attacks.',
-    },
-    {
-      name: 'X-Content-Type-Options',
-      severity: 'Low' as const,
-      impact: 'Browsers may incorrectly interpret file types, potentially leading to XSS vulnerabilities.',
-    },
-    {
-      name: 'Strict-Transport-Security',
-      severity: 'High' as const,
-      impact: 'Without HSTS, users may connect via insecure HTTP, exposing data to man-in-the-middle attacks.',
-    },
-  ];
+  // Remove markdown code blocks
+  let cleaned = text
+    .replace(/```json\s*/g, '')
+    .replace(/```\s*/g, '')
+    .trim();
 
-  for (const check of headerChecks) {
-    if (!headers[check.name.toLowerCase()]) {
-      vulnerabilities.push({
-        id: `header-${check.name}`,
-        type: 'MISSING_HEADER',
-        severity: check.severity,
-        title: `Missing ${check.name} Header`,
-        description: `The ${check.name} security header is not set, leaving the application vulnerable.`,
-        location: { url: 'Response Headers' },
-        evidence: { foundIn: 'HTTP Response Headers' },
-        impact: check.impact,
-        exploitation: 'An attacker can exploit the lack of this header depending on the specific vulnerability.',
-        remediation: {
-          summary: `Add the ${check.name} header to all responses`,
-          steps: [
-            `Configure your web server to include ${check.name}`,
-            'Test the implementation with online header checkers',
-          ],
-          codeExample: getHeaderExample(check.name),
-        },
-        references: [
-          'https://owasp.org/www-project-secure-headers/',
-        ],
-      });
+  // Try to find JSON array - look for [ followed eventually by ]
+  const arrayStart = cleaned.indexOf('[');
+  const arrayEnd = cleaned.lastIndexOf(']');
+  
+  if (arrayStart !== -1 && arrayEnd !== -1 && arrayEnd > arrayStart) {
+    const extracted = cleaned.substring(arrayStart, arrayEnd + 1);
+    console.log('[AI] Extracted array, length:', extracted.length);
+    return extracted;
+  }
+
+  // If starts with [ and ends with ], return as is
+  if (cleaned.startsWith('[') && cleaned.endsWith(']')) {
+    return cleaned;
+  }
+
+  console.log('[AI] Warning: Could not find valid JSON array structure');
+  return '[]';
+}
+
+export default async function analyzeWithAI(
+  scrapedData: ScrapedData,
+  targetUrl: string
+): Promise<Vulnerability[]> {
+  const vulnerabilities: Vulnerability[] = [];
+
+  try {
+    // Get HTML content if available
+    const htmlContent = 'html' in scrapedData 
+      ? (scrapedData as any).html || ''
+      : '';
+    
+    const htmlInfo = htmlContent 
+      ? `HTML Content length: ${htmlContent.length} characters` 
+      : 'HTML content not available';
+
+    // Prepare HTML snippet for analysis (limit to prevent token overflow)
+    const htmlSnippet = htmlContent.length > 10000 
+      ? htmlContent.substring(0, 10000) + '\n... (truncated)'
+      : htmlContent;
+
+    // Enhanced prompt to request code snippets and exploitation details
+    const prompt = `You are a security analysis API. Analyze the following data from ${targetUrl} and return ONLY a JSON array.
+
+DATA:
+- Forms found: ${scrapedData.forms.length}
+- ${htmlInfo}
+- Forms: ${JSON.stringify(scrapedData.forms, null, 2)}
+
+HTML CODE SNIPPET:
+\`\`\`html
+${htmlSnippet}
+\`\`\`
+
+CRITICAL INSTRUCTIONS:
+1. Return ONLY a JSON array - no explanations, no markdown, no text before or after
+2. Do NOT include any text like "Here is the analysis" or "Summary:"
+3. Do NOT wrap in markdown code blocks
+4. Your response must START with [ and END with ]
+5. If no vulnerabilities, return: []
+
+REQUIRED IN EACH VULNERABILITY:
+- "codeSnippet": Extract the EXACT vulnerable code from the HTML provided (5-15 lines)
+- "lineNumber": Approximate line number where vulnerability occurs (estimate from HTML)
+- "exploitation": Detailed step-by-step exploitation instructions with code examples
+- "exploitCode": Actual working exploit code/payload that demonstrates the vulnerability
+
+Identify security issues:
+- Missing CSRF tokens
+- Insecure form actions (HTTP vs HTTPS)
+- Missing security headers (HSTS, CSP, X-Frame-Options, X-Content-Type-Options)
+- Sensitive data without encryption
+- Insecure authentication
+- Potential injection points (XSS, SQL injection)
+- Information disclosure
+
+JSON FORMAT (array of objects):
+[
+  {
+    "type": "CSRF|XSS|SECURITY_HEADER|INJECTION|INSECURE_AUTH",
+    "severity": "Low|Medium|High|Critical",
+    "title": "Brief title",
+    "description": "Detailed description of the vulnerability",
+    "codeSnippet": "EXACT code from the HTML where the vulnerability exists",
+    "lineNumber": 42,
+    "location": {
+      "url": "${targetUrl}",
+      "method": "GET|POST",
+      "parameter": "field name or element"
+    },
+    "impact": "What could happen if exploited",
+    "exploitation": "Step-by-step guide on how to exploit this vulnerability",
+    "exploitCode": "curl -X POST https://example.com/endpoint -d 'payload=<script>alert(1)</script>'",
+    "remediation": {
+      "summary": "How to fix this issue",
+      "steps": ["step 1", "step 2", "step 3"],
+      "codeExample": "Fixed code example"
+    },
+    "references": ["https://owasp.org/..."],
+    "cwe": "CWE-79",
+    "cvss": 7.5
+  }
+]
+
+RESPOND WITH ONLY THE JSON ARRAY:`;
+
+    console.log('[AI] Sending request to Gemini...');
+    const content = await callGeminiAPI(prompt);
+    console.log('[AI] Received response from Gemini');
+    console.log('[AI] Response preview:', content.substring(0, 200));
+
+    if (!content) {
+      console.log('[AI] No content returned from AI');
+      return vulnerabilities;
     }
+
+    // Extract JSON array from response
+    const jsonContent = extractJSONArray(content);
+    
+    // Log what we're about to parse
+    console.log('[AI] About to parse JSON, length:', jsonContent.length);
+    console.log('[AI] JSON preview:', jsonContent.substring(0, 300));
+
+    // Try to parse JSON from the response
+    let parsedVulns: any[] = [];
+
+    try {
+      parsedVulns = JSON.parse(jsonContent);
+      console.log(`[AI] ✓ Successfully parsed ${parsedVulns.length} vulnerabilities`);
+    } catch (parseError: any) {
+      console.error('[AI] ✗ JSON parse failed:', parseError.message);
+      console.log('[AI] Failed content (first 500):', jsonContent.substring(0, 500));
+      
+      // Try one more time with aggressive cleaning
+      try {
+        const startIdx = content.indexOf('[');
+        const endIdx = content.lastIndexOf(']');
+        if (startIdx !== -1 && endIdx !== -1) {
+          const retry = content.substring(startIdx, endIdx + 1);
+          parsedVulns = JSON.parse(retry);
+          console.log(`[AI] ✓ Retry successful: ${parsedVulns.length} vulnerabilities`);
+        }
+      } catch (retryError) {
+        console.error('[AI] Retry also failed, returning empty array');
+        return vulnerabilities;
+      }
+    }
+
+    // Validate that we got an array
+    if (!Array.isArray(parsedVulns)) {
+      console.error('[AI] Response is not an array:', typeof parsedVulns);
+      return vulnerabilities;
+    }
+
+    // Convert AI vulnerabilities to our format
+    for (const vuln of parsedVulns) {
+      try {
+        vulnerabilities.push({
+          id: `ai-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+          type: vuln.type || 'UNKNOWN',
+          severity: vuln.severity || 'Medium',
+          title: vuln.title || 'Security Issue Detected',
+          description: vuln.description || 'No description provided',
+          location: vuln.location || { 
+            url: targetUrl, 
+            method: 'GET', 
+            parameter: null 
+          },
+          evidence: {
+            payload: vuln.exploitCode || vuln.exploitation || 'N/A',
+            request: vuln.exploitCode 
+              ? `Exploit code:\n${vuln.exploitCode}`
+              : `Analysis of ${targetUrl}`,
+            response: vuln.codeSnippet 
+              ? `Vulnerable code found at line ~${vuln.lineNumber || 'unknown'}:\n\n${vuln.codeSnippet}`
+              : 'Detected through static analysis',
+          },
+          impact: vuln.impact || 'Could lead to security compromise',
+          exploitation: vuln.exploitation || vuln.exploitCode || 'See description for details',
+          remediation: {
+            summary: vuln.remediation?.summary || 'Follow security best practices',
+            steps: Array.isArray(vuln.remediation?.steps) 
+              ? vuln.remediation.steps 
+              : ['Review and fix the identified issue'],
+            codeExample: vuln.remediation?.codeExample || '',
+          },
+          references: Array.isArray(vuln.references) ? vuln.references : [],
+          cwe: vuln.cwe || '',
+          cvss: typeof vuln.cvss === 'number' ? vuln.cvss : 5.0,
+        });
+        
+        console.log(`[AI] Added vulnerability: ${vuln.title} with code snippet: ${vuln.codeSnippet ? 'YES' : 'NO'}`);
+      } catch (conversionError) {
+        console.error('[AI] Failed to convert vulnerability:', conversionError);
+      }
+    }
+
+    console.log(`[AI] ✓ Successfully converted ${vulnerabilities.length} vulnerabilities to internal format`);
+
+  } catch (error: any) {
+    console.error('[AI] AI Analysis error:', error.message);
+    // Don't throw - just return empty array so scan can continue
   }
 
   return vulnerabilities;
 }
-
-function getHeaderExample(headerName: string): string {
-  const examples: Record<string, string> = {
-    'Content-Security-Policy': "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';",
-    'X-Frame-Options': 'X-Frame-Options: DENY',
-    'X-Content-Type-Options': 'X-Content-Type-Options: nosniff',
-    'Strict-Transport-Security': 'Strict-Transport-Security: max-age=31536000; includeSubDomains',
-  };
-  return examples[headerName] || '';
-}
-
