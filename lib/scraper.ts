@@ -9,6 +9,7 @@ export async function scrapeWebsite(url: string): Promise<ScrapedData> {
     const response = await page.goto(url, { waitUntil: 'networkidle' });
 
     const html = await page.content();
+    console.log('html', html);
 
     const scripts = await page.$$eval('script', (elements) =>
       elements.map((el) => {
@@ -65,8 +66,6 @@ export async function scrapeWebsite(url: string): Promise<ScrapedData> {
 
     // Simple heuristic: treat any XHR/fetch endpoints visible in scripts or links as potential APIs
     const apiEndpoints: string[] = [];
-    
-    // console.log(html);
 
     return {
       html,

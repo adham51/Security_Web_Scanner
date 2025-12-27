@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { FileJson, FileText, Shield } from 'lucide-react';
+import { FileJson, FileText, Shield, ChevronDown, ChevronUp } from 'lucide-react';
 import { ScanResult } from '@/lib/types';
 import VulnerabilityCard from './VulnerabilityCard';
 
@@ -12,6 +12,7 @@ interface ResultsDisplayProps {
 export default function ResultsDisplay({ scanId }: ResultsDisplayProps) {
   const [results, setResults] = useState<ScanResult | null>(null);
   const [loading, setLoading] = useState(true);
+  const [expandRiskScore, setExpandRiskScore] = useState(false);
 
   useEffect(() => {
     fetchResults();
@@ -112,6 +113,46 @@ export default function ResultsDisplay({ scanId }: ResultsDisplayProps) {
             <div className="text-gray-900 text-3xl font-bold">{results.summary.riskScore}</div>
             <div className="text-gray-600 text-sm font-medium">Risk Score</div>
           </div>
+        </div>
+
+        {/* Risk Score Explanation */}
+        <div className="mt-6 bg-blue-50 border border-blue-200 rounded-lg overflow-hidden">
+          <div 
+            className="p-4 cursor-pointer hover:bg-blue-100 transition-colors flex items-center justify-between"
+            onClick={() => setExpandRiskScore(!expandRiskScore)}
+          >
+            <h3 className="font-semibold text-blue-900">📊 What is the Risk Score?</h3>
+            <button className="p-1 hover:bg-blue-200 rounded transition-colors">
+              {expandRiskScore ? <ChevronUp size={20} className="text-blue-900" /> : <ChevronDown size={20} className="text-blue-900" />}
+            </button>
+          </div>
+
+          {expandRiskScore && (
+            <div className="p-4 border-t border-blue-200 bg-white">
+              <p className="text-sm text-blue-800 mb-3">
+                The Risk Score is a <strong>custom metric specific to this website</strong> that represents the overall security threat level based on the vulnerabilities found. It's calculated on a scale of 0-100 as follows:
+              </p>
+              
+              <div className="bg-blue-50 rounded p-3 mb-3 font-mono text-xs text-gray-700">
+                <p><strong>Calculation Formula:</strong></p>
+                <p>Score = (Critical × 10 + High × 5 + Medium × 2 + Low × 1) × 2</p>
+                <p className="mt-2">Capped at maximum 100</p>
+              </div>
+
+              <p className="text-sm text-blue-800 mb-2"><strong>Your Score Breakdown:</strong></p>
+              <ul className="text-xs text-blue-800 space-y-1 ml-4">
+                <li>🔴 Critical: {results.summary.criticalCount} × 10 = {results.summary.criticalCount * 10}</li>
+                <li>🟠 High: {results.summary.highCount} × 5 = {results.summary.highCount * 5}</li>
+                <li>🟡 Medium: {results.summary.mediumCount} × 2 = {results.summary.mediumCount * 2}</li>
+                <li>🔵 Low: {results.summary.lowCount} × 1 = {results.summary.lowCount * 1}</li>
+                <li className="mt-2 border-t pt-1"><strong>Total: {(results.summary.criticalCount * 10 + results.summary.highCount * 5 + results.summary.mediumCount * 2 + results.summary.lowCount * 1)} × 2 = {results.summary.riskScore}/100</strong></li>
+              </ul>
+
+              <p className="text-xs text-blue-700 mt-3 italic">
+                ℹ️ This score is relative to this specific scan and helps you prioritize remediation efforts. It could be scaled differently (e.g., /20, /50) - what matters is comparing it over time as you fix vulnerabilities.
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Metadata */}

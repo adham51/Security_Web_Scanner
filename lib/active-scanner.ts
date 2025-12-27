@@ -1,3 +1,4 @@
+// active-scanner.ts
 import { chromium } from 'playwright';
 import { ScrapedData, Vulnerability } from './types';
 import { XSS_PAYLOADS, SQL_INJECTION_PAYLOADS, SQL_ERROR_PATTERNS } from './payloads';
@@ -8,13 +9,10 @@ export async function performActiveTesting(
 ): Promise<Vulnerability[]> {
   const vulnerabilities: Vulnerability[] = [];
 
-  // Test each form found during scraping
   for (const form of scrapedData.forms) {
-    // Test for XSS
     const xssVulns = await testFormForXSS(form, targetUrl);
     vulnerabilities.push(...xssVulns);
 
-    // Test for SQL Injection
     const sqlVulns = await testFormForSQLi(form, targetUrl);
     vulnerabilities.push(...sqlVulns);
   }
@@ -30,20 +28,23 @@ async function testFormForXSS(
   const browser = await chromium.launch({ headless: true });
 
   try {
-    for (const payload of XSS_PAYLOADS.slice(0, 5)) { // Test first 5 payloads
-      const context = await browser.newContext();
+    for (const payload of XSS_PAYLOADS.slice(0, 5)) {
+      const context = await browser.newContext({
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+      });
       const page = await context.newPage();
 
       try {
-        await page.goto(targetUrl, { timeout: 15000 });
-        await page.waitForTimeout(1000);
+        await page.goto(targetUrl, { 
+          waitUntil: 'domcontentloaded',
+          timeout: 60000 
+        });
+        await page.waitForTimeout(2000);
 
-        // Find the form
         const formElement = await page.$(`form[action="${form.action}"]`) || await page.$('form');
         
         if (!formElement) continue;
 
-        // Fill each input with the payload
         for (const input of form.inputs) {
           if (!input.name) continue;
 
@@ -51,24 +52,19 @@ async function testFormForXSS(
             const selector = `[name="${input.name}"]`;
             await page.fill(selector, payload, { timeout: 5000 });
           } catch (e) {
-            // Input might not be fillable, skip
             continue;
           }
         }
 
-        // Submit form
         const [response] = await Promise.all([
-          page.waitForNavigation({ timeout: 10000 }).catch(() => null),
+          page.waitForNavigation({ timeout: 15000 }).catch(() => null),
           formElement.evaluate((form: HTMLFormElement) => form.submit()),
         ]);
 
-        // Check if payload is reflected in the page
         await page.waitForTimeout(1000);
         const content = await page.content();
 
         if (content.includes(payload) && !content.includes(`value="${payload}"`)) {
-          // Payload is reflected outside of input values - potential XSS!
-          
           vulnerabilities.push({
             id: `xss-${Date.now()}-${Math.random()}`,
             type: 'XSS',
@@ -115,11 +111,10 @@ element.innerHTML = DOMPurify.sanitize(userInput);`,
             cvss: 7.1,
           });
 
-          break; // Found XSS, no need to test more payloads on this form
+          break;
         }
 
       } catch (error) {
-        // Page navigation or form submission failed, continue
         console.log('XSS test error:', error);
       } finally {
         await context.close();
@@ -141,18 +136,22 @@ async function testFormForSQLi(
 
   try {
     for (const payload of SQL_INJECTION_PAYLOADS.slice(0, 5)) {
-      const context = await browser.newContext();
+      const context = await browser.newContext({
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+      });
       const page = await context.newPage();
 
       try {
-        await page.goto(targetUrl, { timeout: 15000 });
-        await page.waitForTimeout(1000);
+        await page.goto(targetUrl, { 
+          waitUntil: 'domcontentloaded',
+          timeout: 60000 
+        });
+        await page.waitForTimeout(2000);
 
         const formElement = await page.$(`form[action="${form.action}"]`) || await page.$('form');
         
         if (!formElement) continue;
 
-        // Fill inputs with SQL injection payload
         for (const input of form.inputs) {
           if (!input.name) continue;
 
@@ -164,11 +163,10 @@ async function testFormForSQLi(
           }
         }
 
-        // Measure response time for time-based detection
         const startTime = Date.now();
         
         await Promise.all([
-          page.waitForNavigation({ timeout: 10000 }).catch(() => null),
+          page.waitForNavigation({ timeout: 15000 }).catch(() => null),
           formElement.evaluate((form: HTMLFormElement) => form.submit()),
         ]);
 
@@ -178,7 +176,6 @@ async function testFormForSQLi(
         await page.waitForTimeout(1000);
         const content = await page.content();
 
-        // Check for SQL errors
         let foundError = false;
         let errorPattern = '';
 
@@ -190,7 +187,6 @@ async function testFormForSQLi(
           }
         }
 
-        // Check for time-based SQLi (if payload contains SLEEP/WAITFOR)
         const isTimeBasedPayload = payload.includes('SLEEP') || payload.includes('WAITFOR');
         const hasDelay = responseTime > 5000;
 
@@ -248,7 +244,7 @@ const user = await User.findOne({ where: { username: username } });`,
             cvss: 9.8,
           });
 
-          break; // Found SQLi, no need to continue
+          break;
         }
 
       } catch (error) {
@@ -263,4 +259,3 @@ const user = await User.findOne({ where: { username: username } });`,
 
   return vulnerabilities;
 }
-

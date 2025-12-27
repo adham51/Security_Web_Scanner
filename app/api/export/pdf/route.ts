@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
 
   const pdfBuffer = generatePDF(scan);
 
-  return new NextResponse(pdfBuffer, {
+  return new NextResponse(new Uint8Array(pdfBuffer), {
     headers: {
       'Content-Type': 'application/pdf',
       'Content-Disposition': `attachment; filename="scan-${scanId}.pdf"`,
