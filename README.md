@@ -1,37 +1,72 @@
 # AI-Powered Web Vulnerability Scanner
 
-A Next.js-based web vulnerability scanner that combines AI-powered static code analysis with active dynamic testing to identify security vulnerabilities in web applications.
+A full-stack web vulnerability scanner built with Next.js that combines automated web scraping with AI-powered vulnerability analysis and active security testing to identify potential security risks in web applications.
 
 ## Features
 
-- 🔍 **Web Scraping**: Extracts HTML, JavaScript, forms, headers, and API endpoints using Playwright
-- 🤖 **AI Analysis**: Uses Claude AI via OpenRouter to analyze code patterns for vulnerabilities
-- 🎯 **Active Testing**: Performs dynamic testing with XSS and SQL injection payloads
-- 📊 **Detailed Reports**: Generates comprehensive vulnerability reports with:
-  - Severity levels (Critical/High/Medium/Low)
-  - Exploitation steps
-  - Remediation recommendations
-  - Code examples
-- 💾 **Storage**: Stores scan history in SQLite database
-- 📄 **Export**: Export results as PDF or JSON
+- 🔍 **Automated Web Scraping**: Extracts HTML, JavaScript, forms, headers, and API endpoints using Playwright browser automation
+- 🤖 **AI-Powered Analysis**: Leverages OpenAI and Google GenAI models to intelligently analyze code patterns and identify potential vulnerabilities
+- 🎯 **Active Vulnerability Testing**: Performs dynamic security testing with XSS and SQL injection payloads
+- 📊 **Comprehensive Reporting**: Generates detailed vulnerability assessments including:
+  - Severity classification (Critical/High/Medium/Low)
+  - Exploitation scenarios
+  - Security remediation guidance
+  - Code vulnerability examples
+- 💾 **Persistent Storage**: SQLite database for storing and retrieving historical scan data
+- 📄 **Multi-Format Export**: Export vulnerability reports as PDF or JSON
+- ⏱️ **Real-Time Progress Tracking**: Monitor scan progress with live status updates
+
+---
+
+## Screenshots
+
+### Scan Results Dashboard
+![Scan Results Dashboard](screenshots/scan-results-dashboard.png)
+*Vulnerability breakdown by severity with risk score*
+
+### Vulnerable Code Detection
+![Vulnerable Code](screenshots/vulnerable-code.png)
+*Extracted vulnerable code snippet with impact analysis*
+
+### Exploitation Guidance
+![How to Exploit](screenshots/exploitation-guidance.png)
+*Working exploit code generated per vulnerability*
+
+### Remediation Steps
+![Remediation](screenshots/remediation-steps.png)
+*Step-by-step secure code fix with references*
+
+---
+
 
 ## Tech Stack
 
-- Next.js 15.5.7 (App Router)
-- React 19
-- TypeScript
-- Playwright (web scraping and testing)
-- OpenAI SDK (for Claude AI via OpenRouter)
-- SQLite (better-sqlite3)
-- Tailwind CSS
-- jsPDF (PDF generation)
+### Frontend
+- **Next.js** 15.5.7 (React App Router)
+- **React** 18.3.1 - Component-based UI
+- **TypeScript** 5 - Type-safe development
+- **Tailwind CSS** 3.4.0 - Utility-first styling
+- **Lucide React** - Icon library
+- **jsPDF** 2.5.1 - PDF report generation
+
+### Backend & Core Services
+- **Playwright** 1.40.0 - Headless browser automation for web scraping and testing
+- **OpenAI SDK** 4.20.0 - GPT-based vulnerability analysis
+- **Google GenAI** 1.34.0 - Alternative AI model for analysis
+- **better-sqlite3** 9.2.2 - Lightweight SQLite database
+
+### Development Tools
+- **PostCSS** - CSS processing
+- **Autoprefixer** - CSS vendor prefixing
+- **Docker & Docker Compose** - Containerization
 
 ## Getting Started
 
 ### Prerequisites
 
 - Node.js 18.x or higher
-- OpenRouter API key ([Get one here](https://openrouter.ai/))
+- OpenAI API key ([Get one here](https://platform.openai.com/api-keys)) or Google GenAI API key
+- Git
 
 ### Installation
 
@@ -48,12 +83,13 @@ npm install
 
 3. Set up environment variables:
 ```bash
-cp .env.example .env
+cp .env.example .env.local
 ```
 
-Edit `.env` and add your OpenRouter API key:
+Edit `.env.local` and add your API keys:
 ```
-OPENROUTER_API_KEY=your_openrouter_api_key_here
+OPENAI_API_KEY=your_openai_api_key_here
+GOOGLE_GENAI_API_KEY=your_google_genai_api_key_here
 ```
 
 4. Run the development server:
